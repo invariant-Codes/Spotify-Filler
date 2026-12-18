@@ -27,8 +27,12 @@ namespace SpotHush
 
         private readonly GuardEngine _engine;
         private readonly TrayIconHelper _tray;
+        private readonly LocalAudioPlayer _fillerPlayer;
         private bool _allowClose;
         private int _lastEventsSignature = -1;
+        private List<string> _editingTracks = new List<string>();
+        private int _selectedTrackIndex = -1;
+        private bool _previewPlaying;
 
         // Navigation & views
         private Button _tabDashboardBtn;
@@ -72,7 +76,21 @@ namespace SpotHush
         private CheckBox _chkNotifications;
         private RadioButton _radMuteMode;
         private RadioButton _radDuckMode;
+        private RadioButton _radLocalMode;
         private StackPanel _duckPanel;
+        private StackPanel _localMusicPanel;
+        private StackPanel _localTracksListPanel;
+        private TextBlock _localTracksEmptyText;
+        private TextBlock _localTrackCountText;
+        private Button _btnPreviewTrack;
+        private RadioButton _radOrderQueue;
+        private RadioButton _radOrderRandom;
+        private CheckBox _chkResumeLocal;
+        private Slider _sliderLocalVol;
+        private TextBlock _lblLocalVol;
+        private Border _localSetupHint;
+        private Border _localTag;
+        private TextBlock _localTagText;
         private Slider _sliderDuckVol;
         private TextBlock _lblDuckVol;
         private Slider _sliderUnmuteDelay;
@@ -86,9 +104,27 @@ namespace SpotHush
         public event EventHandler AutoStartChanged;
 
         public MainWindow(GuardEngine engine, TrayIconHelper tray)
+            : this(engine, tray, null)
+        {
+        }
+
+        public MainWindow(GuardEngine engine, TrayIconHelper tray, LocalAudioPlayer fillerPlayer)
         {
             _engine = engine;
             _tray = tray;
+            _fillerPlayer = fillerPlayer;
+
+            if (_fillerPlayer != null)
+            {
+                _fillerPlayer.PreviewStateChanged += delegate(object sender, bool playing)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _previewPlaying = playing;
+                        UpdatePreviewButtonUi();
+                    }));
+                };
+            }
 
             Title = "SpotHush — Automatic Spotify Ad Muter";
             Width = 520;
@@ -164,20 +200,40 @@ namespace SpotHush
                     iconData = "M12,2L4,5V11C4,16.55 7.42,21.74 12,23C16.58,21.74 20,16.55 20,11V5L12,2M10,16.5L6.5,13L7.91,11.59L10,13.67L16.09,7.59L17.5,9L10,16.5Z";
                     break;
                 case GuardState.AdMuted:
-                    accent = AccentAmber;
-                    cardBorder = Color.FromRgb(120, 82, 20);
-                    cardBg = AccentAmberBg;
-                    badgeLabel = status.ActiveAdSeconds >= 1
-                        ? "MUTED " + FormatShortDuration(status.ActiveAdSeconds)
-                        : "AD MUTED";
-                    iconData = "M16.5,12C16.5,10.23 15.48,8.71 14,7.97V10.18L16.45,12.63C16.48,12.43 16.5,12.22 16.5,12M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.63,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73L4.27,3M12,4L9.91,6.09L12,8.18V4Z";
+                    accent = status.IsPlayingLocalTrack ? AccentEmerald : AccentAmber;
+                    cardBorder = status.IsPlayingLocalTrack
+                        ? Color.FromRgb(36, 118, 66)
+                        : Color.FromRgb(120, 82, 20);
+                    cardBg = status.IsPlayingLocalTrack
+                        ? Color.FromRgb(17, 32, 24)
+                        : AccentAmberBg;
+                    if (status.IsPlayingLocalTrack)
+                    {
+                        badgeLabel = status.ActiveAdSeconds >= 1
+                            ? "LOCAL " + FormatShortDuration(status.ActiveAdSeconds)
+                            : "PLAYING LOCAL";
+                        iconData = "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z";
+                    }
+                    else
+                    {
+                        badgeLabel = status.ActiveAdSeconds >= 1
+                            ? "MUTED " + FormatShortDuration(status.ActiveAdSeconds)
+                            : "AD MUTED";
+                        iconData = "M16.5,12C16.5,10.23 15.48,8.71 14,7.97V10.18L16.45,12.63C16.48,12.43 16.5,12.22 16.5,12M19,12C19,12.94 18.8,13.82 18.46,14.64L19.97,16.15C20.63,14.91 21,13.5 21,12C21,7.72 18,4.14 14,3.23V5.29C16.89,6.15 19,8.83 19,12M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L16.25,17.53C15.58,18.04 14.83,18.46 14,18.7V20.77C15.38,20.45 16.63,19.82 17.68,18.96L19.73,21L21,19.73L12,10.73L4.27,3M12,4L9.91,6.09L12,8.18V4Z";
+                    }
                     break;
                 case GuardState.TestingMute:
-                    accent = AccentAmber;
-                    cardBorder = Color.FromRgb(120, 82, 20);
-                    cardBg = AccentAmberBg;
-                    badgeLabel = "TESTING";
-                    iconData = "M16.5,12C16.5,10.23 15.48,8.71 14,7.97V10.18L16.45,12.63C16.48,12.43 16.5,12.22 16.5,12M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L19.73,21L21,19.73L12,10.73L4.27,3Z";
+                    accent = status.IsPlayingLocalTrack ? AccentEmerald : AccentAmber;
+                    cardBorder = status.IsPlayingLocalTrack
+                        ? Color.FromRgb(36, 118, 66)
+                        : Color.FromRgb(120, 82, 20);
+                    cardBg = status.IsPlayingLocalTrack
+                        ? Color.FromRgb(17, 32, 24)
+                        : AccentAmberBg;
+                    badgeLabel = status.IsPlayingLocalTrack ? "TEST LOCAL" : "TESTING";
+                    iconData = status.IsPlayingLocalTrack
+                        ? "M12,3V13.55C11.41,13.21 10.73,13 10,13A4,4 0 0,0 6,17A4,4 0 0,0 10,21A4,4 0 0,0 14,17V7H18V3H12Z"
+                        : "M16.5,12C16.5,10.23 15.48,8.71 14,7.97V10.18L16.45,12.63C16.48,12.43 16.5,12.22 16.5,12M4.27,3L3,4.27L7.73,9H3V15H7L12,20V13.27L19.73,21L21,19.73L12,10.73L4.27,3Z";
                     break;
                 case GuardState.Paused:
                     accent = Color.FromRgb(148, 163, 184);
@@ -216,7 +272,17 @@ namespace SpotHush
             _smtcTag.Opacity = status.SmtcConnected ? 1.0 : 0.35;
             _wasapiTag.Opacity = status.AudioSessions > 0 ? 1.0 : 0.35;
 
+            bool localModeSelected = status.ActiveMuteMode == MuteMode.PlayLocalAudio;
+            bool hasLocalTracks = status.ConfiguredLocalTrackCount > 0;
+            _localTag.Visibility = localModeSelected ? Visibility.Visible : Visibility.Collapsed;
+            _localTagText.Text = hasLocalTracks
+                ? status.ConfiguredLocalTrackCount + (status.ConfiguredLocalTrackCount == 1 ? " SONG" : " SONGS")
+                : "NO SONGS";
+            _localTag.Opacity = hasLocalTracks ? 1.0 : 0.55;
+            _localSetupHint.Visibility = (localModeSelected && !hasLocalTracks) ? Visibility.Visible : Visibility.Collapsed;
+
             _toggleProtectBtn.Content = status.ProtectionEnabled ? "Pause Protection" : "Resume Protection";
+            _testMuteBtn.Content = (localModeSelected && hasLocalTracks) ? "Test Ad Break (3s)" : "Test Mute (3s)";
             _testMuteBtn.IsEnabled = status.SpotifyRunning;
             _testMuteBtn.Opacity = status.SpotifyRunning ? 1.0 : 0.45;
 
@@ -248,6 +314,10 @@ namespace SpotHush
             if (_allowClose) return;
 
             e.Cancel = true;
+            if (_fillerPlayer != null && _previewPlaying)
+            {
+                _fillerPlayer.StopPreview();
+            }
             Hide();
 
             AppConfig cfg = _engine.GetConfigSnapshot();
@@ -591,12 +661,49 @@ namespace SpotHush
             _smtcTag = CreateMiniTag("SMTC");
             _wasapiTag = CreateMiniTag("AUDIO");
             _wasapiTag.Margin = new Thickness(6, 0, 0, 0);
+            _localTag = CreateMiniTag("SONGS");
+            _localTag.Margin = new Thickness(6, 0, 0, 0);
+            _localTag.Visibility = Visibility.Collapsed;
+            _localTagText = (TextBlock)_localTag.Child;
             signalTags.Children.Add(_smtcTag);
             signalTags.Children.Add(_wasapiTag);
+            signalTags.Children.Add(_localTag);
             Grid.SetColumn(signalTags, 1);
             trackGrid.Children.Add(signalTags);
             trackStrip.Child = trackGrid;
             heroStack.Children.Add(trackStrip);
+
+            // Shown only when "Play my local songs" mode is active with zero songs added yet.
+            _localSetupHint = new Border
+            {
+                Background = BrushOf(Color.FromRgb(22, 28, 36)),
+                BorderBrush = BrushOf(Color.FromRgb(46, 56, 72)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, -4, 0, 12),
+                Visibility = Visibility.Collapsed
+            };
+            Grid hintGrid = new Grid();
+            hintGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hintGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            hintGrid.Children.Add(new TextBlock
+            {
+                Text = "No local songs added yet — muting ads until you insert songs.",
+                FontSize = 11.5,
+                Foreground = BrushOf(TextSecondary),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+            Button addNowBtn = CreateGhostButton("Add Songs", AccentEmerald);
+            addNowBtn.Padding = new Thickness(10, 4, 10, 4);
+            addNowBtn.FontSize = 11;
+            addNowBtn.Click += delegate { SwitchTab(true); };
+            Grid.SetColumn(addNowBtn, 1);
+            hintGrid.Children.Add(addNowBtn);
+            _localSetupHint.Child = hintGrid;
+            heroStack.Children.Add(_localSetupHint);
 
             // Quick action row
             Grid btnRow = new Grid();
@@ -721,14 +828,18 @@ namespace SpotHush
             Border audioCard = CreateSectionCard("Audio handling");
             StackPanel audioPanel = (StackPanel)audioCard.Child;
 
-            StackPanel modeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 10) };
+            StackPanel modeRow = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 2, 0, 10) };
             _radMuteMode = CreateDarkRadio("Instant mute (recommended)", "MuteModeGroup");
-            _radMuteMode.Margin = new Thickness(0, 0, 20, 0);
+            _radMuteMode.Margin = new Thickness(0, 0, 0, 6);
             _radDuckMode = CreateDarkRadio("Soft lower (duck volume)", "MuteModeGroup");
-            _radMuteMode.Checked += delegate { UpdateDuckVisibility(); };
-            _radDuckMode.Checked += delegate { UpdateDuckVisibility(); };
+            _radDuckMode.Margin = new Thickness(0, 0, 0, 6);
+            _radLocalMode = CreateDarkRadio("Play my local songs during ads (mute Spotify)", "MuteModeGroup");
+            _radMuteMode.Checked += delegate { UpdateModePanelsVisibility(); };
+            _radDuckMode.Checked += delegate { UpdateModePanelsVisibility(); };
+            _radLocalMode.Checked += delegate { UpdateModePanelsVisibility(); };
             modeRow.Children.Add(_radMuteMode);
             modeRow.Children.Add(_radDuckMode);
+            modeRow.Children.Add(_radLocalMode);
             audioPanel.Children.Add(modeRow);
 
             _duckPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
@@ -755,6 +866,150 @@ namespace SpotHush
             };
             _duckPanel.Children.Add(_sliderDuckVol);
             audioPanel.Children.Add(_duckPanel);
+
+            // Local filler music panel
+            _localMusicPanel = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, 12),
+                Visibility = Visibility.Collapsed
+            };
+            Border localBox = new Border
+            {
+                Background = BrushOf(Color.FromRgb(18, 20, 26)),
+                BorderBrush = BrushOf(Color.FromRgb(38, 45, 57)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 10, 12, 10)
+            };
+            StackPanel localStack = new StackPanel();
+
+            Grid localHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            localHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            localHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _localTrackCountText = new TextBlock
+            {
+                Text = "Your ad-break songs (0)",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = BrushOf(TextPrimary),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_localTrackCountText, 0);
+            localHeader.Children.Add(_localTrackCountText);
+
+            StackPanel localBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Button addSongsBtn = CreateGhostButton("+ Add Songs", AccentEmerald);
+            addSongsBtn.Padding = new Thickness(9, 4, 9, 4);
+            addSongsBtn.FontSize = 11;
+            addSongsBtn.Margin = new Thickness(0, 0, 6, 0);
+            addSongsBtn.Click += HandleAddLocalSongs;
+            localBtns.Children.Add(addSongsBtn);
+
+            Button addFolderBtn = CreateGhostButton("+ Folder", TextSecondary);
+            addFolderBtn.Padding = new Thickness(9, 4, 9, 4);
+            addFolderBtn.FontSize = 11;
+            addFolderBtn.Margin = new Thickness(0, 0, 6, 0);
+            addFolderBtn.Click += HandleAddLocalFolder;
+            localBtns.Children.Add(addFolderBtn);
+
+            _btnPreviewTrack = CreateGhostButton("Preview", TextSecondary);
+            _btnPreviewTrack.Padding = new Thickness(9, 4, 9, 4);
+            _btnPreviewTrack.FontSize = 11;
+            _btnPreviewTrack.Click += HandlePreviewToggle;
+            localBtns.Children.Add(_btnPreviewTrack);
+
+            Grid.SetColumn(localBtns, 1);
+            localHeader.Children.Add(localBtns);
+            localStack.Children.Add(localHeader);
+
+            Border listFrame = new Border
+            {
+                Background = BrushOf(BgWindow),
+                BorderBrush = BrushOf(BorderSubtle),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6),
+                Margin = new Thickness(0, 0, 0, 10),
+                MinHeight = 62,
+                MaxHeight = 158
+            };
+            ScrollViewer listScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            StackPanel listHost = new StackPanel();
+            _localTracksEmptyText = new TextBlock
+            {
+                Text = "Insert 3–4 local songs (.mp3, .wav, .m4a, .flac) and SpotHush will play them whenever Spotify plays an ad.",
+                FontSize = 11.5,
+                Foreground = BrushOf(TextMuted),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 8, 4, 8)
+            };
+            listHost.Children.Add(_localTracksEmptyText);
+            _localTracksListPanel = new StackPanel();
+            listHost.Children.Add(_localTracksListPanel);
+            listScroll.Content = listHost;
+            listFrame.Child = listScroll;
+            localStack.Children.Add(listFrame);
+
+            // Queue vs Random order selector
+            StackPanel orderRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            orderRow.Children.Add(new TextBlock
+            {
+                Text = "Play order:",
+                FontSize = 11.5,
+                Foreground = BrushOf(TextSecondary),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            });
+            _radOrderQueue = CreateDarkRadio("In queue order", "LocalOrderGroup");
+            _radOrderQueue.FontSize = 11.5;
+            _radOrderQueue.Margin = new Thickness(0, 0, 14, 0);
+            _radOrderRandom = CreateDarkRadio("Random (shuffle)", "LocalOrderGroup");
+            _radOrderRandom.FontSize = 11.5;
+            orderRow.Children.Add(_radOrderQueue);
+            orderRow.Children.Add(_radOrderRandom);
+            localStack.Children.Add(orderRow);
+
+            _chkResumeLocal = CreateDarkCheckBox("Resume song where it paused on the last ad break", true);
+            _chkResumeLocal.FontSize = 11.5;
+            _chkResumeLocal.Margin = new Thickness(0, 0, 0, 8);
+            localStack.Children.Add(_chkResumeLocal);
+
+            Grid localVolRow = new Grid();
+            localVolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            localVolRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            localVolRow.Children.Add(new TextBlock { Text = "Local music volume", FontSize = 11.5, Foreground = BrushOf(TextSecondary) });
+            _lblLocalVol = new TextBlock { Text = "80%", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = BrushOf(TextPrimary) };
+            Grid.SetColumn(_lblLocalVol, 1);
+            localVolRow.Children.Add(_lblLocalVol);
+            localStack.Children.Add(localVolRow);
+
+            _sliderLocalVol = new Slider
+            {
+                Minimum = 5,
+                Maximum = 100,
+                TickFrequency = 5,
+                IsSnapToTickEnabled = true,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            _sliderLocalVol.ValueChanged += delegate
+            {
+                int vol = (int)_sliderLocalVol.Value;
+                _lblLocalVol.Text = vol + "%";
+                if (_fillerPlayer != null && _previewPlaying)
+                {
+                    _fillerPlayer.SetLiveVolume(vol);
+                }
+            };
+            localStack.Children.Add(_sliderLocalVol);
+
+            localBox.Child = localStack;
+            _localMusicPanel.Children.Add(localBox);
+            audioPanel.Children.Add(_localMusicPanel);
 
             Grid delayLabelRow = new Grid();
             delayLabelRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -869,6 +1124,7 @@ namespace SpotHush
             _chkNotifications.IsChecked = cfg.ShowNotifications;
             _radMuteMode.IsChecked = cfg.MuteMode == MuteMode.Mute;
             _radDuckMode.IsChecked = cfg.MuteMode == MuteMode.Duck;
+            _radLocalMode.IsChecked = cfg.MuteMode == MuteMode.PlayLocalAudio;
             _sliderDuckVol.Value = cfg.DuckVolumePercent;
             _lblDuckVol.Text = cfg.DuckVolumePercent + "%";
             _sliderUnmuteDelay.Value = cfg.UnmuteDelayMs;
@@ -878,7 +1134,20 @@ namespace SpotHush
             _txtCustomKeywords.Text = cfg.CustomAdKeywords != null
                 ? string.Join(Environment.NewLine, cfg.CustomAdKeywords.ToArray())
                 : "";
-            UpdateDuckVisibility();
+
+            _editingTracks = cfg.LocalTrackPaths != null
+                ? new List<string>(cfg.LocalTrackPaths)
+                : new List<string>();
+            _selectedTrackIndex = _editingTracks.Count > 0 ? 0 : -1;
+            _radOrderQueue.IsChecked = !cfg.ShuffleLocalTracks;
+            _radOrderRandom.IsChecked = cfg.ShuffleLocalTracks;
+            _chkResumeLocal.IsChecked = cfg.ResumeLocalPlayback;
+            _sliderLocalVol.Value = cfg.LocalVolumePercent;
+            _lblLocalVol.Text = cfg.LocalVolumePercent + "%";
+
+            RenderLocalTracksList();
+            UpdatePreviewButtonUi();
+            UpdateModePanelsVisibility();
         }
 
         private void SaveSettingsFromUi(object sender, RoutedEventArgs e)
@@ -886,7 +1155,18 @@ namespace SpotHush
             AppConfig cfg = _engine.GetConfigSnapshot();
             cfg.StartMinimized = _chkStartMinimized.IsChecked == true;
             cfg.ShowNotifications = _chkNotifications.IsChecked == true;
-            cfg.MuteMode = _radDuckMode.IsChecked == true ? MuteMode.Duck : MuteMode.Mute;
+            if (_radLocalMode.IsChecked == true)
+            {
+                cfg.MuteMode = MuteMode.PlayLocalAudio;
+            }
+            else if (_radDuckMode.IsChecked == true)
+            {
+                cfg.MuteMode = MuteMode.Duck;
+            }
+            else
+            {
+                cfg.MuteMode = MuteMode.Mute;
+            }
             cfg.DuckVolumePercent = (int)_sliderDuckVol.Value;
             cfg.UnmuteDelayMs = (int)_sliderUnmuteDelay.Value;
             cfg.UseSmtc = _chkUseSmtc.IsChecked == true;
@@ -900,7 +1180,18 @@ namespace SpotHush
                 if (t.Length > 0) keywords.Add(t);
             }
             cfg.CustomAdKeywords = keywords;
+
+            cfg.LocalTrackPaths = new List<string>(_editingTracks);
+            cfg.ShuffleLocalTracks = _radOrderRandom.IsChecked == true;
+            cfg.ResumeLocalPlayback = _chkResumeLocal.IsChecked == true;
+            cfg.LocalVolumePercent = (int)_sliderLocalVol.Value;
+
             _engine.UpdateConfig(cfg);
+
+            if (_fillerPlayer != null && _previewPlaying && cfg.LocalTrackPaths.Count == 0)
+            {
+                _fillerPlayer.StopPreview();
+            }
 
             bool wantAutoStart = _chkAutoStart.IsChecked == true;
             string err;
@@ -920,12 +1211,250 @@ namespace SpotHush
             RaiseAutoStartChanged();
         }
 
-        private void UpdateDuckVisibility()
+        private void UpdateModePanelsVisibility()
         {
             if (_duckPanel != null)
             {
                 _duckPanel.Visibility = _radDuckMode.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             }
+            if (_localMusicPanel != null)
+            {
+                _localMusicPanel.Visibility = _radLocalMode.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private void HandleAddLocalSongs(object sender, RoutedEventArgs e)
+        {
+            Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog();
+            dlg.Title = "Select local songs to play during Spotify ads";
+            dlg.Filter = "Audio Files (*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac)|*.mp3;*.wav;*.m4a;*.aac;*.wma;*.flac|All Files (*.*)|*.*";
+            dlg.Multiselect = true;
+            if (dlg.ShowDialog(this) != true) return;
+
+            AddTracksToEditor(dlg.FileNames);
+        }
+
+        private void HandleAddLocalFolder(object sender, RoutedEventArgs e)
+        {
+            using (System.Windows.Forms.FolderBrowserDialog dlg = new System.Windows.Forms.FolderBrowserDialog())
+            {
+                dlg.Description = "Choose a folder containing local songs (.mp3, .wav, .m4a, .flac)";
+                if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+
+                List<string> found = LocalPlaylistManager.CollectSupportedAudioFiles(dlg.SelectedPath);
+                if (found.Count == 0)
+                {
+                    MessageBox.Show(this, "No supported audio files (.mp3, .wav, .wma, .m4a, .aac, .flac) were found in that folder.", "SpotHush", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                AddTracksToEditor(found.ToArray());
+            }
+        }
+
+        private void AddTracksToEditor(string[] paths)
+        {
+            if (paths == null || paths.Length == 0) return;
+
+            HashSet<string> existing = new HashSet<string>(_editingTracks, StringComparer.OrdinalIgnoreCase);
+            int added = 0;
+            for (int i = 0; i < paths.Length; i++)
+            {
+                string p = paths[i];
+                if (string.IsNullOrWhiteSpace(p)) continue;
+                p = p.Trim();
+                if (existing.Add(p))
+                {
+                    _editingTracks.Add(p);
+                    added++;
+                }
+            }
+
+            if (_selectedTrackIndex < 0 && _editingTracks.Count > 0)
+            {
+                _selectedTrackIndex = 0;
+            }
+
+            RenderLocalTracksList();
+            if (added > 0)
+            {
+                _lblSaveFeedback.Text = "Unsaved changes";
+                _lblSaveFeedback.Foreground = BrushOf(AccentAmber);
+            }
+        }
+
+        private void HandlePreviewToggle(object sender, RoutedEventArgs e)
+        {
+            if (_fillerPlayer == null) return;
+            if (_previewPlaying)
+            {
+                _fillerPlayer.StopPreview();
+                return;
+            }
+
+            if (_editingTracks.Count == 0)
+            {
+                MessageBox.Show(this, "Add at least one local song first.", "SpotHush", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            int idx = (_selectedTrackIndex >= 0 && _selectedTrackIndex < _editingTracks.Count) ? _selectedTrackIndex : 0;
+            string path = _editingTracks[idx];
+            if (!System.IO.File.Exists(path))
+            {
+                MessageBox.Show(this, "That file could not be found:\n" + path, "SpotHush", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            _fillerPlayer.StartPreview(path, (int)_sliderLocalVol.Value);
+        }
+
+        private void UpdatePreviewButtonUi()
+        {
+            if (_btnPreviewTrack == null) return;
+            _btnPreviewTrack.Content = _previewPlaying ? "Stop" : "Preview";
+            _btnPreviewTrack.Foreground = _previewPlaying ? BrushOf(AccentAmber) : BrushOf(TextSecondary);
+            _btnPreviewTrack.IsEnabled = _fillerPlayer != null && (_editingTracks.Count > 0 || _previewPlaying);
+            _btnPreviewTrack.Opacity = _btnPreviewTrack.IsEnabled ? 1.0 : 0.45;
+        }
+
+        private void RenderLocalTracksList()
+        {
+            if (_localTracksListPanel == null) return;
+            _localTracksListPanel.Children.Clear();
+            _localTrackCountText.Text = "Your ad-break songs (" + _editingTracks.Count + ")";
+
+            if (_editingTracks.Count == 0)
+            {
+                _localTracksEmptyText.Visibility = Visibility.Visible;
+                _selectedTrackIndex = -1;
+                UpdatePreviewButtonUi();
+                return;
+            }
+
+            _localTracksEmptyText.Visibility = Visibility.Collapsed;
+            if (_selectedTrackIndex >= _editingTracks.Count) _selectedTrackIndex = _editingTracks.Count - 1;
+            if (_selectedTrackIndex < 0) _selectedTrackIndex = 0;
+
+            for (int i = 0; i < _editingTracks.Count; i++)
+            {
+                int index = i;
+                string path = _editingTracks[i];
+                bool exists = false;
+                try { exists = System.IO.File.Exists(path); } catch { }
+                bool isSelected = index == _selectedTrackIndex;
+
+                Border row = new Border
+                {
+                    Background = BrushOf(isSelected ? Color.FromRgb(27, 36, 48) : Color.FromRgb(20, 23, 30)),
+                    BorderBrush = BrushOf(isSelected ? Color.FromRgb(49, 128, 76) : Color.FromRgb(34, 39, 49)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(8, 5, 6, 5),
+                    Margin = new Thickness(0, 0, 0, i < _editingTracks.Count - 1 ? 4 : 0),
+                    Cursor = System.Windows.Input.Cursors.Hand
+                };
+                row.MouseLeftButtonUp += delegate
+                {
+                    _selectedTrackIndex = index;
+                    RenderLocalTracksList();
+                };
+
+                Grid g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string display = (index + 1) + ".  " + LocalPlaylistManager.FormatTrackDisplayName(path);
+                if (!exists) display += "  (missing)";
+                TextBlock label = new TextBlock
+                {
+                    Text = display,
+                    FontSize = 11.5,
+                    Foreground = BrushOf(exists ? TextPrimary : AccentAmber),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = path
+                };
+                Grid.SetColumn(label, 0);
+                g.Children.Add(label);
+
+                StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 0, 0) };
+                if (index > 0)
+                {
+                    Button upBtn = CreateMiniRowButton("↑");
+                    upBtn.ToolTip = "Move up in queue";
+                    upBtn.Click += delegate(object s, RoutedEventArgs ev)
+                    {
+                        ev.Handled = true;
+                        MoveTrack(index, index - 1);
+                    };
+                    actions.Children.Add(upBtn);
+                }
+                if (index < _editingTracks.Count - 1)
+                {
+                    Button downBtn = CreateMiniRowButton("↓");
+                    downBtn.ToolTip = "Move down in queue";
+                    downBtn.Click += delegate(object s, RoutedEventArgs ev)
+                    {
+                        ev.Handled = true;
+                        MoveTrack(index, index + 1);
+                    };
+                    actions.Children.Add(downBtn);
+                }
+                Button removeBtn = CreateMiniRowButton("×");
+                removeBtn.ToolTip = "Remove song";
+                removeBtn.Click += delegate(object s, RoutedEventArgs ev)
+                {
+                    ev.Handled = true;
+                    _editingTracks.RemoveAt(index);
+                    RenderLocalTracksList();
+                    _lblSaveFeedback.Text = "Unsaved changes";
+                    _lblSaveFeedback.Foreground = BrushOf(AccentAmber);
+                };
+                actions.Children.Add(removeBtn);
+
+                Grid.SetColumn(actions, 1);
+                g.Children.Add(actions);
+                row.Child = g;
+                _localTracksListPanel.Children.Add(row);
+            }
+
+            UpdatePreviewButtonUi();
+        }
+
+        private void MoveTrack(int fromIndex, int toIndex)
+        {
+            if (fromIndex < 0 || fromIndex >= _editingTracks.Count) return;
+            if (toIndex < 0 || toIndex >= _editingTracks.Count) return;
+
+            string item = _editingTracks[fromIndex];
+            _editingTracks.RemoveAt(fromIndex);
+            _editingTracks.Insert(toIndex, item);
+            _selectedTrackIndex = toIndex;
+            RenderLocalTracksList();
+            _lblSaveFeedback.Text = "Unsaved changes";
+            _lblSaveFeedback.Foreground = BrushOf(AccentAmber);
+        }
+
+        private static Button CreateMiniRowButton(string symbol)
+        {
+            Button btn = new Button
+            {
+                Content = symbol,
+                Width = 22,
+                Height = 20,
+                Padding = new Thickness(0),
+                Margin = new Thickness(2, 0, 0, 0),
+                FontSize = 11,
+                Background = Brushes.Transparent,
+                Foreground = BrushOf(TextSecondary),
+                BorderBrush = BrushOf(BorderSubtle),
+                BorderThickness = new Thickness(1),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                Template = CreateRoundedButtonTemplate(4)
+            };
+            btn.MouseEnter += delegate { btn.Background = BrushOf(BgElevated); };
+            btn.MouseLeave += delegate { btn.Background = Brushes.Transparent; };
+            return btn;
         }
 
         private void SwitchTab(bool showSettings)
@@ -933,6 +1462,11 @@ namespace SpotHush
             _dashboardView.Visibility = showSettings ? Visibility.Collapsed : Visibility.Visible;
             _settingsView.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
             _lblSaveFeedback.Text = "";
+
+            if (!showSettings && _fillerPlayer != null && _previewPlaying)
+            {
+                _fillerPlayer.StopPreview();
+            }
 
             StyleTabButton(_tabDashboardBtn, !showSettings);
             StyleTabButton(_tabSettingsBtn, showSettings);

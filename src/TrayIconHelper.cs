@@ -11,6 +11,7 @@ namespace SpotHush
         private readonly ContextMenuStrip _menu;
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _pauseItem;
+        private readonly ToolStripMenuItem _testItem;
         private readonly ToolStripMenuItem _autoStartItem;
 
         private readonly Icon _iconStandby;
@@ -51,8 +52,8 @@ namespace SpotHush
             _pauseItem = new ToolStripMenuItem("Pause Protection");
             _pauseItem.Click += delegate { Raise(ToggleProtectionRequested); };
 
-            ToolStripMenuItem testItem = new ToolStripMenuItem("Test Mute (3s)");
-            testItem.Click += delegate { Raise(TestMuteRequested); };
+            _testItem = new ToolStripMenuItem("Test Mute (3s)");
+            _testItem.Click += delegate { Raise(TestMuteRequested); };
 
             _autoStartItem = new ToolStripMenuItem("Automatic Mode (Run with Windows)");
             _autoStartItem.CheckOnClick = false;
@@ -66,7 +67,7 @@ namespace SpotHush
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(openItem);
             _menu.Items.Add(_pauseItem);
-            _menu.Items.Add(testItem);
+            _menu.Items.Add(_testItem);
             _menu.Items.Add(_autoStartItem);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add(quitItem);
@@ -107,6 +108,9 @@ namespace SpotHush
 
             _statusItem.Text = status.Headline;
             _pauseItem.Text = status.ProtectionEnabled ? "Pause Protection" : "Resume Protection";
+            _testItem.Text = (status.ActiveMuteMode == MuteMode.PlayLocalAudio && status.ConfiguredLocalTrackCount > 0)
+                ? "Test Ad Break (3s)"
+                : "Test Mute (3s)";
             _autoStartItem.Checked = autoStartEnabled;
         }
 

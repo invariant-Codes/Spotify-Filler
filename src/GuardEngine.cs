@@ -14,6 +14,7 @@ namespace SpotHush
         private readonly AudioController _audio = new AudioController();
         private readonly SmtcProbe _smtc = new SmtcProbe();
         private readonly AdDetector _detector = new AdDetector();
+        private readonly IFillerAudioPlayer _filler;
 
         private AppConfig _config;
         private AppStats _stats;
@@ -31,11 +32,21 @@ namespace SpotHush
         public event EventHandler<string> AdNotification;
 
         public GuardEngine(AppConfig initialConfig, AppStats initialStats)
+            : this(initialConfig, initialStats, null)
+        {
+        }
+
+        public GuardEngine(AppConfig initialConfig, AppStats initialStats, IFillerAudioPlayer fillerPlayer)
         {
             _config = initialConfig != null ? initialConfig.Clone() : new AppConfig();
             _config.Normalize();
             _stats = initialStats != null ? initialStats : new AppStats();
             _stats.EnsureToday();
+            _filler = fillerPlayer;
+            if (_filler != null)
+            {
+                _filler.ApplyConfig(_config);
+            }
         }
 
         public AppConfig GetConfigSnapshot()
@@ -61,6 +72,10 @@ namespace SpotHush
             {
                 _audio.RestoreAudio(_lastSpotifyPids);
             }
+            if (_filler != null)
+            {
+                _filler.ApplyConfig(copy);
+            }
             Storage.SaveConfig(copy);
         }
 
@@ -75,6 +90,7 @@ namespace SpotHush
             if (!enabled)
             {
                 Interlocked.Exchange(ref _testMuteUntilTicksUtc, 0);
+                if (_filler != null) _filler.PauseForAd();
                 _audio.RestoreAudio(_lastSpotifyPids);
                 _detector.Reset();
                 _notifiedCurrentAd = false;
@@ -122,6 +138,13 @@ namespace SpotHush
             }
             finally
             {
+                try
+                {
+                    if (_filler != null) _filler.StopAll();
+                }
+                catch
+                {
+                }
                 try
                 {
                     _audio.RestoreAudio(_lastSpotifyPids);
@@ -174,9 +197,12 @@ namespace SpotHush
             status.TimestampUtc = nowUtc;
             status.SpotifyRunning = winInfo.IsRunning;
             status.ProtectionEnabled = _protectionEnabled;
+            status.ActiveMuteMode = cfg.MuteMode;
+            status.ConfiguredLocalTrackCount = cfg.LocalTrackPaths != null ? cfg.LocalTrackPaths.Count : 0;
 
             if (!winInfo.IsRunning)
             {
+                if (_filler != null) _filler.PauseForAd();
                 if (_audio.IsApplied)
                 {
                     _audio.ResetTracking();
@@ -201,17 +227,44 @@ namespace SpotHush
 
             nextSleepMs = cfg.PollIntervalMs;
 
-            // Check manual 3-second mute test requested from UI.
+            bool useLocalFiller = cfg.MuteMode == MuteMode.PlayLocalAudio &&
+                                  _filler != null &&
+                                  cfg.LocalTrackPaths != null &&
+                                  cfg.LocalTrackPaths.Count > 0;
+
+            // Check manual 3-second test requested from UI.
             long testTicks = Interlocked.Read(ref _testMuteUntilTicksUtc);
             if (testTicks > nowUtc.Ticks)
             {
                 bool applied = _audio.ApplySilence(winInfo.ProcessIds, cfg.MuteMode, cfg.DuckVolumePercent);
+                if (useLocalFiller)
+                {
+                    _filler.PlayForAd(cfg);
+                }
+                else if (_filler != null)
+                {
+                    _filler.PauseForAd();
+                }
+
                 double remainSec = (new DateTime(testTicks, DateTimeKind.Utc) - nowUtc).TotalSeconds;
                 status.State = GuardState.TestingMute;
-                status.Headline = cfg.MuteMode == MuteMode.Duck ? "Testing soft lower" : "Testing mute";
-                status.Subline = string.Format("Restoring Spotify audio in {0:0.0}s...", Math.Max(0.1, remainSec));
-                status.CurrentTitle = winInfo.WindowTitle.Length > 0 ? winInfo.WindowTitle : "Spotify";
-                status.CurrentArtist = applied ? "Spotify audio session muted" : "Spotify audio session not active yet";
+                if (useLocalFiller)
+                {
+                    string name = _filler.CurrentTrackName;
+                    status.Headline = "Testing local music";
+                    status.Subline = string.Format("Returning to Spotify in {0:0.0}s...", Math.Max(0.1, remainSec));
+                    status.CurrentTitle = string.IsNullOrEmpty(name) ? "Local music" : name;
+                    status.CurrentArtist = applied ? "Spotify muted during test" : "Spotify audio session not active yet";
+                    status.IsPlayingLocalTrack = _filler.IsPlaying;
+                    status.ActiveLocalTrackName = name;
+                }
+                else
+                {
+                    status.Headline = cfg.MuteMode == MuteMode.Duck ? "Testing soft lower" : "Testing mute";
+                    status.Subline = string.Format("Restoring Spotify audio in {0:0.0}s...", Math.Max(0.1, remainSec));
+                    status.CurrentTitle = winInfo.WindowTitle.Length > 0 ? winInfo.WindowTitle : "Spotify";
+                    status.CurrentArtist = applied ? "Spotify audio session muted" : "Spotify audio session not active yet";
+                }
                 status.IsMutedByUs = _audio.IsApplied;
                 status.Reason = DetectionReason.UserTest;
                 status.Stats = CloneStatsSnapshot();
@@ -222,12 +275,14 @@ namespace SpotHush
                 Interlocked.Exchange(ref _testMuteUntilTicksUtc, 0);
                 if (!_detector.IsAdActive)
                 {
+                    if (_filler != null) _filler.PauseForAd();
                     _audio.RestoreAudio(winInfo.ProcessIds);
                 }
             }
 
             if (!_protectionEnabled)
             {
+                if (_filler != null) _filler.PauseForAd();
                 if (_audio.IsApplied)
                 {
                     _audio.RestoreAudio(winInfo.ProcessIds);
@@ -277,14 +332,33 @@ namespace SpotHush
             if (decision.ShouldSilence)
             {
                 _audio.ApplySilence(winInfo.ProcessIds, cfg.MuteMode, cfg.DuckVolumePercent);
+                if (useLocalFiller)
+                {
+                    _filler.PlayForAd(cfg);
+                }
+                else if (_filler != null)
+                {
+                    _filler.PauseForAd();
+                }
+
                 if (!_notifiedCurrentAd)
                 {
                     _notifiedCurrentAd = true;
                     if (cfg.ShowNotifications && AdNotification != null)
                     {
-                        string msg = cfg.MuteMode == MuteMode.Duck
-                            ? "Spotify ad softened — restoring volume when music resumes."
-                            : "Spotify ad muted — unmuting automatically when music resumes.";
+                        string msg;
+                        if (useLocalFiller)
+                        {
+                            msg = "Spotify ad muted — playing your local music until Spotify resumes.";
+                        }
+                        else if (cfg.MuteMode == MuteMode.Duck)
+                        {
+                            msg = "Spotify ad softened — restoring volume when music resumes.";
+                        }
+                        else
+                        {
+                            msg = "Spotify ad muted — unmuting automatically when music resumes.";
+                        }
                         AdNotification(this, msg);
                     }
                 }
@@ -292,6 +366,10 @@ namespace SpotHush
             else
             {
                 _notifiedCurrentAd = false;
+                if (_filler != null)
+                {
+                    _filler.PauseForAd();
+                }
                 if (_audio.IsApplied)
                 {
                     _audio.RestoreAudio(winInfo.ProcessIds);
@@ -301,8 +379,18 @@ namespace SpotHush
             status.State = decision.State;
             status.Headline = decision.Headline;
             status.Subline = decision.Subline;
-            status.CurrentTitle = decision.DisplayTitle;
-            status.CurrentArtist = decision.DisplayArtist;
+            if (decision.ShouldSilence && useLocalFiller && _filler.IsPlaying && !string.IsNullOrEmpty(_filler.CurrentTrackName))
+            {
+                status.CurrentTitle = _filler.CurrentTrackName;
+                status.CurrentArtist = "Playing your local music · " + AdDetector.DescribeReason(decision.Reason);
+                status.IsPlayingLocalTrack = true;
+                status.ActiveLocalTrackName = _filler.CurrentTrackName;
+            }
+            else
+            {
+                status.CurrentTitle = decision.DisplayTitle;
+                status.CurrentArtist = decision.DisplayArtist;
+            }
             status.Reason = decision.Reason;
             status.IsMutedByUs = _audio.IsApplied;
             status.SmtcConnected = smtcInfo.Available && smtcInfo.HasSession;

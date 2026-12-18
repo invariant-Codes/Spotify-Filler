@@ -152,7 +152,7 @@ namespace SpotHush
                         continue;
                     }
 
-                    if (mode == MuteMode.Mute)
+                    if (mode == MuteMode.Mute || mode == MuteMode.PlayLocalAudio)
                     {
                         if (!s.IsMuted)
                         {
@@ -220,7 +220,7 @@ namespace SpotHush
                         continue;
                     }
 
-                    if (_appliedMode == MuteMode.Mute)
+                    if (_appliedMode == MuteMode.Mute || _appliedMode == MuteMode.PlayLocalAudio)
                     {
                         s.VolumeControl.SetMute(false, ref ctx);
                     }

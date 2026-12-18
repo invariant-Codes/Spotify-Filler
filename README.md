@@ -4,7 +4,7 @@
 
 SpotHush runs silently in the background like an inbuilt Spotify feature. The moment you open Spotify, it automatically detects when an advertisement starts, mutes (or softly lowers) only Spotify's Windows audio session, and smoothly unmutes the instant your music resumes.
 
-- **~118 KB standalone `.exe`** — compiled with the built-in Windows .NET Framework C# compiler (`csc.exe`). No Python, no Electron, no Node, no installer bloat, no administrator rights required.
+- **~142 KB standalone `.exe`** — compiled with the built-in Windows .NET Framework C# compiler (`csc.exe`). No Python, no Electron, no Node, no installer bloat, no administrator rights required.
 - **Set it and forget it** — sits silently in the system tray in ultra-low-CPU **Standby** mode and wakes up automatically whenever Spotify starts.
 - **Smart multi-signal detection** — combines Spotify window title inspection, Windows System Media Transport Controls (SMTC), and Core Audio (WASAPI) playback state to avoid false muting on podcasts, brief track transitions, or songs titled "Advertisement".
 - **Safe audio restoration** — remembers if *you* manually muted Spotify before an ad, handles ducking volume restore accurately, handles device switches (headphones/Bluetooth), and always restores audio if you pause protection or quit.
@@ -46,6 +46,7 @@ This stops SpotHush, removes the Windows login startup entry, removes the Start 
 | Feature | Details |
 | --- | --- |
 | **Automatic Mode** | Runs silently in the system tray from Windows sign-in (`HKCU\...\Run`, no admin needed) and auto-attaches whenever Spotify opens. |
+| **Local Songs During Ads (v1.1)** | Insert your own local songs (`.mp3`, `.wav`, `.m4a`, `.aac`, `.wma`, `.flac`) or an entire folder beforehand—SpotHush mutes Spotify and plays them in **queue order** (with reorderable `↑`/`↓` controls) or **random (shuffle)**, resuming right where each song paused across ad breaks. |
 | **Instant Mute or Soft Lower** | Fully mute ads (default) or duck Spotify's volume to 0–40% while an ad plays, then restore your exact previous volume. |
 | **Unmute Safety Delay** | Configurable 0–2000 ms tail delay (default `450 ms`) so back-to-back ads stay seamlessly muted and you don't catch the last fraction of a second. |
 | **SMTC Control-Lock Detection** | Detects sponsor/brand-named audio and video ads that disable skip (`Next`/`Previous`) and seek controls—even when Spotify doesn't display `"Advertisement"`—while safely sparing real songs if you hit the skip limit. |
@@ -53,7 +54,7 @@ This stops SpotHush, removes the Windows login startup entry, removes the Start 
 | **Multi-Locale Ad Labels** | Recognizes built-in Spotify ad titles across English, Spanish, Portuguese, French, German, Italian, Dutch, Polish, Swedish, Turkish, Russian, Japanese, Korean, and Chinese. |
 | **Custom Keywords** | Add your own exact titles or `contains:<phrase>` rules in Settings. |
 | **Live Stats & History** | Tracks ads muted today / all time, silence saved, and recent ad breaks (stored locally in `%AppData%\SpotHush`). |
-| **Test Mute (3s)** | One-click test button to verify Spotify audio session muting immediately without waiting for an ad. |
+| **Test Mute / Ad Break (3s)** | One-click test button to verify audio muting—or local song replacement—immediately without waiting for an ad. |
 | **Color-Coded Tray Icon** | Emerald = Protecting, Amber = Ad Muted, Gray = Standby / Paused. Right-click for quick controls. |
 
 ---
@@ -118,7 +119,9 @@ spothush/
 │   ├── App.cs                  # WPF app lifecycle, tray/engine wiring, clean exit restore
 │   ├── MainWindow.cs           # Dark WPF dashboard & settings UI (zero external XAML files)
 │   ├── TrayIconHelper.cs       # Programmatic color-coded tray icon & dark context menu
-│   ├── GuardEngine.cs          # Background poll loop, mute/duck lifecycle, test mute, stats
+│   ├── LocalAudioPlayer.cs     # WPF MediaPlayer wrapper with smooth fade & position resume
+│   ├── LocalPlaylistManager.cs # Pure queue/random track cursor & folder scanner
+│   ├── GuardEngine.cs          # Background poll loop, mute/duck/replace lifecycle, stats
 │   ├── AdDetector.cs           # Pure, unit-testable multi-signal ad detection state machine
 │   ├── AudioController.cs      # Windows Core Audio (WASAPI) COM interop
 │   ├── SmtcProbe.cs            # Late-bound Windows SMTC reader with graceful fallback
@@ -150,9 +153,9 @@ spothush/
 
 ---
 
-## Roadmap (Next Version)
+## What's New in v1.1
 
-- **Local song playback during ads**: In the next version, SpotHush will support playing a local song/audio file from your PC automatically while an ad is muted, then switching smoothly back to Spotify once the ad finishes.
+- **Local song playback during ads**: Open **Settings → Audio handling → Play my local songs during ads**, insert 1 or more songs (or a folder), pick **In queue order** or **Random (shuffle)**, preview your tracks, and tune local volume independently. Smooth fade-in/fade-out and position resume keep songs feeling seamless across ad breaks.
 
 ---
 

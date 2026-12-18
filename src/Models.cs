@@ -17,7 +17,8 @@ namespace SpotHush
     public enum MuteMode
     {
         Mute = 0,
-        Duck = 1
+        Duck = 1,
+        PlayLocalAudio = 2
     }
 
     public enum DetectionReason
@@ -68,7 +69,31 @@ namespace SpotHush
         [DataMember(Order = 11)]
         public List<string> CustomAdKeywords { get; set; }
 
+        [DataMember(Order = 12)]
+        public List<string> LocalTrackPaths { get; set; }
+
+        [DataMember(Order = 13)]
+        public int LocalVolumePercent { get; set; }
+
+        [DataMember(Order = 14)]
+        public bool ResumeLocalPlayback { get; set; }
+
+        [DataMember(Order = 15)]
+        public bool ShuffleLocalTracks { get; set; }
+
         public AppConfig()
+        {
+            ApplyDefaults();
+        }
+
+        // Ensures v1.0 config.json files missing new fields receive sensible v1.1 defaults.
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ApplyDefaults();
+        }
+
+        private void ApplyDefaults()
         {
             AutoStartPromptDismissed = false;
             StartMinimized = true;
@@ -81,6 +106,10 @@ namespace SpotHush
             UseSmtc = true;
             EnableGenericTitleHeuristic = true;
             CustomAdKeywords = new List<string>();
+            LocalTrackPaths = new List<string>();
+            LocalVolumePercent = 80;
+            ResumeLocalPlayback = true;
+            ShuffleLocalTracks = false;
         }
 
         public AppConfig Clone()
@@ -99,6 +128,12 @@ namespace SpotHush
             copy.CustomAdKeywords = CustomAdKeywords != null
                 ? new List<string>(CustomAdKeywords)
                 : new List<string>();
+            copy.LocalTrackPaths = LocalTrackPaths != null
+                ? new List<string>(LocalTrackPaths)
+                : new List<string>();
+            copy.LocalVolumePercent = LocalVolumePercent;
+            copy.ResumeLocalPlayback = ResumeLocalPlayback;
+            copy.ShuffleLocalTracks = ShuffleLocalTracks;
             return copy;
         }
 
@@ -110,7 +145,11 @@ namespace SpotHush
             if (UnmuteDelayMs > 3000) UnmuteDelayMs = 3000;
             if (PollIntervalMs < 150) PollIntervalMs = 150;
             if (PollIntervalMs > 1000) PollIntervalMs = 1000;
+            if (LocalVolumePercent <= 0) LocalVolumePercent = 80;
+            if (LocalVolumePercent < 5) LocalVolumePercent = 5;
+            if (LocalVolumePercent > 100) LocalVolumePercent = 100;
             if (CustomAdKeywords == null) CustomAdKeywords = new List<string>();
+            if (LocalTrackPaths == null) LocalTrackPaths = new List<string>();
 
             List<string> cleaned = new List<string>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -126,6 +165,21 @@ namespace SpotHush
                 }
             }
             CustomAdKeywords = cleaned;
+
+            List<string> cleanedTracks = new List<string>();
+            HashSet<string> seenTracks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < LocalTrackPaths.Count; i++)
+            {
+                string p = LocalTrackPaths[i];
+                if (p == null) continue;
+                p = p.Trim();
+                if (p.Length == 0) continue;
+                if (seenTracks.Add(p))
+                {
+                    cleanedTracks.Add(p);
+                }
+            }
+            LocalTrackPaths = cleanedTracks;
         }
     }
 
@@ -301,6 +355,10 @@ namespace SpotHush
         public int AudioSessions { get; set; }
         public float AudioPeak { get; set; }
         public double ActiveAdSeconds { get; set; }
+        public bool IsPlayingLocalTrack { get; set; }
+        public string ActiveLocalTrackName { get; set; }
+        public MuteMode ActiveMuteMode { get; set; }
+        public int ConfiguredLocalTrackCount { get; set; }
         public AppStats Stats { get; set; }
         public DateTime TimestampUtc { get; set; }
     }

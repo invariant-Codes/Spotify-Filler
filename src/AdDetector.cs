@@ -333,8 +333,22 @@ namespace SpotHush
             decision.ShouldSilence = true;
             decision.Reason = _activeReason;
             decision.ActiveAdSeconds = elapsed;
-            decision.Headline = config.MuteMode == MuteMode.Duck ? "Ad softened" : "Ad muted";
-            decision.Subline = "Audio will restore automatically when music resumes.";
+            if (config.MuteMode == MuteMode.Duck)
+            {
+                decision.Headline = "Ad softened";
+                decision.Subline = "Audio will restore automatically when music resumes.";
+            }
+            else if (config.MuteMode == MuteMode.PlayLocalAudio &&
+                     config.LocalTrackPaths != null && config.LocalTrackPaths.Count > 0)
+            {
+                decision.Headline = "Ad replaced";
+                decision.Subline = "Playing your local music until Spotify resumes.";
+            }
+            else
+            {
+                decision.Headline = "Ad muted";
+                decision.Subline = "Audio will restore automatically when music resumes.";
+            }
             decision.DisplayTitle = string.IsNullOrEmpty(_activeDetectedTitle) ? "Advertisement" : _activeDetectedTitle;
             decision.DisplayArtist = DescribeReason(_activeReason);
             return decision;

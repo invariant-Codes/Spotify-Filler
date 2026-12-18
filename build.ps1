@@ -133,6 +133,7 @@ if ($Test) {
         (Join-Path $SrcDir "AudioController.cs"),
         (Join-Path $SrcDir "SmtcProbe.cs"),
         (Join-Path $SrcDir "AdDetector.cs"),
+        (Join-Path $SrcDir "LocalPlaylistManager.cs"),
         (Join-Path $Root "tests\AdDetectorTests.cs")
     )
     $TestRefs = @(

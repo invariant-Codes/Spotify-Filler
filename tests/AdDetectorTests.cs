@@ -34,6 +34,12 @@ internal static class AdDetectorTests
         Test("Custom exact and contains keywords work", CustomKeywordsMatch);
         Test("Spotify closing mid-ad records completed break and resets", ClosingSpotifyMidAdResets);
         Test("Duck mode reports softened headline", DuckModeHeadline);
+        Test("PlayLocalAudio mode reports replaced headline when songs added", LocalAudioModeHeadline);
+        Test("LocalPlaylistManager queue order wraps cleanly across 4 songs", LocalPlaylistQueueOrder);
+        Test("LocalPlaylistManager random mode avoids immediate repeat", LocalPlaylistShuffleNoRepeat);
+        Test("LocalPlaylistManager skips missing files and preserves position", LocalPlaylistSkipMissingAndResume);
+        Test("LocalPlaylistManager collects supported audio files from folder", LocalPlaylistCollectFolder);
+        Test("Legacy v1.0 config JSON gets safe v1.1 defaults", LegacyConfigDeserializationDefaults);
         Test("Config normalization clamps values and dedupes keywords", ConfigNormalization);
         Test("Storage round-trip saves and loads config and stats atomically", StorageRoundTrip);
         Test("StartupManager builds quoted autostart command", StartupCommandFormat);
@@ -466,6 +472,157 @@ internal static class AdDetectorTests
         AppConfig cfg = new AppConfig { MuteMode = MuteMode.Duck, DuckVolumePercent = 8 };
         DetectionDecision r = d.Evaluate(new MediaSnapshot { SpotifyRunning = true, WindowTitle = "Advertisement" }, cfg, DateTime.UtcNow);
         AssertEqual("Ad softened", r.Headline, "Duck mode headline");
+    }
+
+    private static void LocalAudioModeHeadline()
+    {
+        AdDetector d1 = new AdDetector();
+        AppConfig cfgEmpty = new AppConfig { MuteMode = MuteMode.PlayLocalAudio };
+        DetectionDecision rEmpty = d1.Evaluate(new MediaSnapshot { SpotifyRunning = true, WindowTitle = "Advertisement" }, cfgEmpty, DateTime.UtcNow);
+        AssertEqual("Ad muted", rEmpty.Headline, "Empty local list falls back to muted headline");
+
+        AdDetector d2 = new AdDetector();
+        AppConfig cfgWithSong = new AppConfig { MuteMode = MuteMode.PlayLocalAudio };
+        cfgWithSong.LocalTrackPaths.Add(@"C:\Music\chill.mp3");
+        DetectionDecision rWithSong = d2.Evaluate(new MediaSnapshot { SpotifyRunning = true, WindowTitle = "Advertisement" }, cfgWithSong, DateTime.UtcNow);
+        AssertEqual("Ad replaced", rWithSong.Headline, "With songs reports replaced headline");
+    }
+
+    private static void LocalPlaylistQueueOrder()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SpotHushQueue_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            List<string> songs = new List<string>();
+            for (int i = 1; i <= 4; i++)
+            {
+                string f = Path.Combine(tempDir, "song" + i + ".mp3");
+                File.WriteAllText(f, "stub");
+                songs.Add(f);
+            }
+
+            LocalPlaylistManager pm = new LocalPlaylistManager();
+            pm.SyncTracks(songs, false);
+
+            AssertEqual(songs[0], pm.SelectCurrentOrNextExisting(), "First track");
+            AssertEqual(songs[1], pm.AdvanceToNextExisting(), "Second track");
+            AssertEqual(songs[2], pm.AdvanceToNextExisting(), "Third track");
+            AssertEqual(songs[3], pm.AdvanceToNextExisting(), "Fourth track");
+            AssertEqual(songs[0], pm.AdvanceToNextExisting(), "Wraps back to first track");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private static void LocalPlaylistShuffleNoRepeat()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SpotHushShuffle_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            List<string> songs = new List<string>();
+            for (int i = 1; i <= 4; i++)
+            {
+                string f = Path.Combine(tempDir, "track" + i + ".wav");
+                File.WriteAllText(f, "stub");
+                songs.Add(f);
+            }
+
+            LocalPlaylistManager pm = new LocalPlaylistManager(new Random(42));
+            pm.SyncTracks(songs, true);
+
+            string prev = pm.AdvanceToNextExisting();
+            AssertTrue(prev != null, "Initial random pick must succeed");
+            for (int i = 0; i < 12; i++)
+            {
+                string next = pm.AdvanceToNextExisting();
+                AssertTrue(next != null, "Random pick must not be null");
+                AssertTrue(!string.Equals(next, prev, StringComparison.OrdinalIgnoreCase), "Shuffle should not immediately repeat");
+                prev = next;
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private static void LocalPlaylistSkipMissingAndResume()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SpotHushSkip_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            string missing = Path.Combine(tempDir, "gone.mp3");
+            string real1 = Path.Combine(tempDir, "real1.mp3");
+            string real2 = Path.Combine(tempDir, "real2.mp3");
+            File.WriteAllText(real1, "stub");
+            File.WriteAllText(real2, "stub");
+
+            LocalPlaylistManager pm = new LocalPlaylistManager();
+            pm.SyncTracks(new List<string> { missing, real1, real2 }, false);
+
+            AssertEqual(real1, pm.SelectCurrentOrNextExisting(), "Skips missing file");
+            pm.SavePosition(TimeSpan.FromSeconds(34));
+            pm.SyncTracks(new List<string> { missing, real1, real2 }, false);
+            AssertEqual(34.0, pm.SavedPosition.TotalSeconds, "Preserves position on unchanged current track");
+
+            // Removing the active track clears saved position cleanly.
+            pm.SyncTracks(new List<string> { real2 }, false);
+            AssertEqual(0.0, pm.SavedPosition.TotalSeconds, "Clears position when active track removed");
+            AssertEqual(real2, pm.SelectCurrentOrNextExisting(), "Selects remaining valid track");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private static void LocalPlaylistCollectFolder()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SpotHushFolder_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            string sub = Path.Combine(tempDir, "sub");
+            Directory.CreateDirectory(sub);
+            File.WriteAllText(Path.Combine(tempDir, "a.mp3"), "stub");
+            File.WriteAllText(Path.Combine(tempDir, "notes.txt"), "ignore");
+            File.WriteAllText(Path.Combine(tempDir, "cover.jpg"), "ignore");
+            File.WriteAllText(Path.Combine(sub, "b.flac"), "stub");
+            File.WriteAllText(Path.Combine(sub, "c.m4a"), "stub");
+
+            List<string> found = LocalPlaylistManager.CollectSupportedAudioFiles(tempDir);
+            AssertEqual(3, found.Count, "Should find exactly 3 supported audio files");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private static void LegacyConfigDeserializationDefaults()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "SpotHushLegacy_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            Storage.SetCustomDirectory(tempDir);
+            File.WriteAllText(Storage.ConfigPath, "{\"MuteMode\":0,\"DuckVolumePercent\":5,\"UnmuteDelayMs\":450}");
+
+            AppConfig loaded = Storage.LoadConfig();
+            AssertEqual(80, loaded.LocalVolumePercent, "Default local volume for v1.0 config");
+            AssertTrue(loaded.ResumeLocalPlayback, "Default resume enabled for v1.0 config");
+            AssertTrue(loaded.LocalTrackPaths != null && loaded.LocalTrackPaths.Count == 0, "Empty track list for v1.0 config");
+        }
+        finally
+        {
+            Storage.SetCustomDirectory(null);
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
     }
 
     private static void ConfigNormalization()

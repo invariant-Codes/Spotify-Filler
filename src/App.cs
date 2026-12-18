@@ -11,6 +11,7 @@ namespace SpotHush
         private readonly EventWaitHandle _showSignal;
 
         private GuardEngine _engine;
+        private LocalAudioPlayer _fillerPlayer;
         private TrayIconHelper _tray;
         private MainWindow _window;
         private RegisteredWaitHandle _wakeWaitHandle;
@@ -31,9 +32,10 @@ namespace SpotHush
             AppConfig config = Storage.LoadConfig();
             AppStats stats = Storage.LoadStats();
 
-            _engine = new GuardEngine(config, stats);
+            _fillerPlayer = new LocalAudioPlayer(Dispatcher);
+            _engine = new GuardEngine(config, stats, _fillerPlayer);
             _tray = new TrayIconHelper();
-            _window = new MainWindow(_engine, _tray);
+            _window = new MainWindow(_engine, _tray, _fillerPlayer);
 
             _tray.OpenRequested += delegate
             {
@@ -158,6 +160,12 @@ namespace SpotHush
             {
                 _tray.Dispose();
                 _tray = null;
+            }
+
+            if (_fillerPlayer != null)
+            {
+                _fillerPlayer.Dispose();
+                _fillerPlayer = null;
             }
 
             Shutdown(0);
