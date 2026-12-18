@@ -18,8 +18,8 @@ SpotHush runs silently in the background like an inbuilt Spotify feature. The mo
 Requires **Windows 10 or 11** (uses the built-in `.NET Framework 4.x` compiler — nothing extra to install).
 
 ```powershell
-git clone https://github.com/<your-username>/spothush.git
-cd spothush
+git clone https://github.com/invariant-Codes/Spotify_Ad_Muter.git
+cd Spotify_Ad_Muter
 
 # Build SpotHush.exe and run the unit test suite
 .\build.ps1 -Test
