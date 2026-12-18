@@ -27,7 +27,9 @@ namespace SpotHush
         AdKeywordSmtc = 2,
         SpotifyTitleWhilePlaying = 3,
         CustomKeyword = 4,
-        UserTest = 5
+        UserTest = 5,
+        ControlsLockedAd = 6,
+        ShortEmptyAlbumLockedAd = 7
     }
 
     [DataContract]
@@ -240,7 +242,13 @@ namespace SpotHush
         public string SmtcTitle { get; set; }
         public string SmtcArtist { get; set; }
         public string SmtcAlbum { get; set; }
+        public string SmtcAlbumArtist { get; set; }
         public string SmtcStatus { get; set; } // Playing, Paused, Stopped, Closed, Opened, Changing, Unknown
+        public bool SmtcHasControls { get; set; }
+        public bool SmtcIsNextEnabled { get; set; }
+        public bool SmtcIsPrevEnabled { get; set; }
+        public bool SmtcIsSeekEnabled { get; set; }
+        public double SmtcDurationSeconds { get; set; }
 
         public int AudioSessionCount { get; set; }
         public bool AudioSessionActive { get; set; }
@@ -255,6 +263,7 @@ namespace SpotHush
             SmtcTitle = "";
             SmtcArtist = "";
             SmtcAlbum = "";
+            SmtcAlbumArtist = "";
             SmtcStatus = "";
         }
 

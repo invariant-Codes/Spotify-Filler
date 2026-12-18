@@ -33,17 +33,24 @@ namespace SpotHush
     public sealed class AdDetector
     {
         private const int GenericConfirmMs = 650;
+        private const int ControlsConfirmMs = 450;
 
         // Built-in exact ad labels across major Spotify desktop locales.
         private static readonly HashSet<string> ExactAdTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "Advertisement",
             "Spotify Advertisement",
+            "Spotify Audio Ad",
             "Spotify - Advertisement",
             "Advertisement - Spotify",
             "Spotify • Advertisement",
             "Sponsored",
             "Audio Ad",
+            "Ad",
+            "Learn more",
+            "Thanks for listening",
+            "Listen without ads",
+            "Upgrade to Premium",
             "Spotify - Spotify",
             "Anuncio",
             "Anúncio",
@@ -159,20 +166,50 @@ namespace SpotHush
                 matchedTitle = smtcTitle;
             }
 
-            // 4. Generic "Spotify" / "Spotify Free" / empty title while audio is actively playing.
-            bool genericAdCandidate = false;
+            // 4. SMTC playback-control lock heuristic (catches sponsor-named audio & video ads).
+            DetectionReason heuristicReason = DetectionReason.None;
+            int confirmMsNeeded = GenericConfirmMs;
+
+            if (immediateReason == DetectionReason.None && hasSmtcSession && snapshot.SmtcHasControls && isPlaying)
+            {
+                bool cannotSkipOrPrev = !snapshot.SmtcIsNextEnabled && !snapshot.SmtcIsPrevEnabled;
+                bool cannotSeek = !snapshot.SmtcIsSeekEnabled;
+                bool emptyAlbum = string.IsNullOrEmpty((snapshot.SmtcAlbum ?? "").Trim());
+                bool shortOrUnknownDuration = snapshot.SmtcDurationSeconds > 0 && snapshot.SmtcDurationSeconds <= 60.0;
+
+                if (cannotSkipOrPrev && cannotSeek)
+                {
+                    heuristicReason = DetectionReason.ControlsLockedAd;
+                    confirmMsNeeded = ControlsConfirmMs;
+                    matchedTitle = !string.IsNullOrEmpty(smtcTitle)
+                        ? smtcTitle
+                        : (winTitle.Length > 0 ? winTitle : "Advertisement");
+                }
+                else if (cannotSkipOrPrev && emptyAlbum && shortOrUnknownDuration)
+                {
+                    heuristicReason = DetectionReason.ShortEmptyAlbumLockedAd;
+                    confirmMsNeeded = ControlsConfirmMs;
+                    matchedTitle = !string.IsNullOrEmpty(smtcTitle)
+                        ? smtcTitle
+                        : (winTitle.Length > 0 ? winTitle : "Advertisement");
+                }
+            }
+
+            // 5. Generic "Spotify" / "Spotify Free" / empty title while audio is actively playing.
             if (immediateReason == DetectionReason.None &&
+                heuristicReason == DetectionReason.None &&
                 config.EnableGenericTitleHeuristic &&
                 !hasRealSmtcTrack)
             {
                 bool titleIsGeneric = IsGenericSpotifyTitle(winTitle) ||
-                                      (winTitle.Length == 0 && snapshot.SmtcAvailable && snapshot.SmtcHasSession && IsGenericSpotifyTitle(smtcTitle));
-                bool smtcTitleMissingOrGeneric = !snapshot.SmtcAvailable || !snapshot.SmtcHasSession ||
+                                      (winTitle.Length == 0 && hasSmtcSession && IsGenericSpotifyTitle(smtcTitle));
+                bool smtcTitleMissingOrGeneric = !hasSmtcSession ||
                                                  smtcTitle.Length == 0 || IsGenericSpotifyTitle(smtcTitle);
 
                 if (titleIsGeneric && smtcTitleMissingOrGeneric && isPlaying)
                 {
-                    genericAdCandidate = true;
+                    heuristicReason = DetectionReason.SpotifyTitleWhilePlaying;
+                    confirmMsNeeded = GenericConfirmMs;
                     matchedTitle = winTitle.Length > 0 ? winTitle : (smtcTitle.Length > 0 ? smtcTitle : "Spotify");
                 }
             }
@@ -198,12 +235,14 @@ namespace SpotHush
                 return BuildAdMutedDecision(decision, nowUtc, config);
             }
 
-            if (genericAdCandidate)
+            if (heuristicReason != DetectionReason.None)
             {
                 _clearSinceUtc = DateTime.MinValue;
 
                 if (_isAdActive)
                 {
+                    _activeReason = heuristicReason;
+                    if (!string.IsNullOrEmpty(matchedTitle)) _activeDetectedTitle = matchedTitle;
                     return BuildAdMutedDecision(decision, nowUtc, config);
                 }
 
@@ -213,10 +252,10 @@ namespace SpotHush
                 }
 
                 double candidateMs = (nowUtc - _genericCandidateSinceUtc).TotalMilliseconds;
-                if (candidateMs >= GenericConfirmMs)
+                if (candidateMs >= confirmMsNeeded)
                 {
                     _isAdActive = true;
-                    _activeReason = DetectionReason.SpotifyTitleWhilePlaying;
+                    _activeReason = heuristicReason;
                     _activeDetectedTitle = matchedTitle;
                     _adStartedUtc = _genericCandidateSinceUtc;
                     return BuildAdMutedDecision(decision, nowUtc, config);
@@ -364,6 +403,10 @@ namespace SpotHush
                     return "Windows media session ad match";
                 case DetectionReason.SpotifyTitleWhilePlaying:
                     return "Generic title during active playback";
+                case DetectionReason.ControlsLockedAd:
+                    return "Unskippable, unseekable ad detected";
+                case DetectionReason.ShortEmptyAlbumLockedAd:
+                    return "Short unskippable ad (no album)";
                 case DetectionReason.CustomKeyword:
                     return "Custom keyword match";
                 case DetectionReason.UserTest:

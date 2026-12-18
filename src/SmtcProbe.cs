@@ -13,7 +13,13 @@ namespace SpotHush
         public string Title { get; set; }
         public string Artist { get; set; }
         public string Album { get; set; }
+        public string AlbumArtist { get; set; }
         public string PlaybackStatus { get; set; }
+        public bool HasControls { get; set; }
+        public bool IsNextEnabled { get; set; }
+        public bool IsPrevEnabled { get; set; }
+        public bool IsSeekEnabled { get; set; }
+        public double DurationSeconds { get; set; }
 
         public SmtcInfo()
         {
@@ -21,6 +27,7 @@ namespace SpotHush
             Title = "";
             Artist = "";
             Album = "";
+            AlbumArtist = "";
             PlaybackStatus = "";
         }
     }
@@ -40,6 +47,7 @@ namespace SpotHush
         private MethodInfo _getCurrentSessionMethod;
         private PropertyInfo _sourceAppIdProp;
         private MethodInfo _getPlaybackInfoMethod;
+        private MethodInfo _getTimelinePropsMethod;
         private MethodInfo _tryGetMediaPropsMethod;
         private DateTime _lastRetryUtc = DateTime.MinValue;
 
@@ -72,7 +80,8 @@ namespace SpotHush
                     object playbackInfo = _getPlaybackInfoMethod.Invoke(spotifySession, null);
                     if (playbackInfo != null)
                     {
-                        PropertyInfo statusProp = playbackInfo.GetType().GetProperty("PlaybackStatus");
+                        Type pbType = playbackInfo.GetType();
+                        PropertyInfo statusProp = pbType.GetProperty("PlaybackStatus");
                         if (statusProp != null)
                         {
                             object statusObj = statusProp.GetValue(playbackInfo, null);
@@ -81,6 +90,53 @@ namespace SpotHush
                                 result.PlaybackStatus = statusObj.ToString();
                             }
                         }
+
+                        PropertyInfo controlsProp = pbType.GetProperty("Controls");
+                        if (controlsProp != null)
+                        {
+                            object controls = controlsProp.GetValue(playbackInfo, null);
+                            if (controls != null)
+                            {
+                                Type ct = controls.GetType();
+                                PropertyInfo nextProp = ct.GetProperty("IsNextEnabled");
+                                PropertyInfo prevProp = ct.GetProperty("IsPreviousEnabled");
+                                PropertyInfo seekProp = ct.GetProperty("IsPlaybackPositionEnabled");
+                                if (nextProp != null && prevProp != null && seekProp != null)
+                                {
+                                    result.HasControls = true;
+                                    result.IsNextEnabled = SafeBool(nextProp.GetValue(controls, null));
+                                    result.IsPrevEnabled = SafeBool(prevProp.GetValue(controls, null));
+                                    result.IsSeekEnabled = SafeBool(seekProp.GetValue(controls, null));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (_getTimelinePropsMethod != null)
+                {
+                    try
+                    {
+                        object timeline = _getTimelinePropsMethod.Invoke(spotifySession, null);
+                        if (timeline != null)
+                        {
+                            Type tt = timeline.GetType();
+                            PropertyInfo startProp = tt.GetProperty("StartTime");
+                            PropertyInfo endProp = tt.GetProperty("EndTime");
+                            if (startProp != null && endProp != null)
+                            {
+                                object startObj = startProp.GetValue(timeline, null);
+                                object endObj = endProp.GetValue(timeline, null);
+                                if (startObj is TimeSpan && endObj is TimeSpan)
+                                {
+                                    double dur = (((TimeSpan)endObj) - ((TimeSpan)startObj)).TotalSeconds;
+                                    if (dur > 0) result.DurationSeconds = dur;
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
                     }
                 }
 
@@ -99,10 +155,12 @@ namespace SpotHush
                         PropertyInfo titleProp = propsType.GetProperty("Title");
                         PropertyInfo artistProp = propsType.GetProperty("Artist");
                         PropertyInfo albumProp = propsType.GetProperty("AlbumTitle");
+                        PropertyInfo albumArtistProp = propsType.GetProperty("AlbumArtist");
 
                         if (titleProp != null) result.Title = SafeString(titleProp.GetValue(props, null));
                         if (artistProp != null) result.Artist = SafeString(artistProp.GetValue(props, null));
                         if (albumProp != null) result.Album = SafeString(albumProp.GetValue(props, null));
+                        if (albumArtistProp != null) result.AlbumArtist = SafeString(albumArtistProp.GetValue(props, null));
                     }
                 }
             }
@@ -259,6 +317,10 @@ namespace SpotHush
             {
                 _getPlaybackInfoMethod = sessionType.GetMethod("GetPlaybackInfo", Type.EmptyTypes);
             }
+            if (_getTimelinePropsMethod == null)
+            {
+                _getTimelinePropsMethod = sessionType.GetMethod("GetTimelineProperties", Type.EmptyTypes);
+            }
             if (_tryGetMediaPropsMethod == null)
             {
                 _tryGetMediaPropsMethod = sessionType.GetMethod("TryGetMediaPropertiesAsync", Type.EmptyTypes);
@@ -300,6 +362,12 @@ namespace SpotHush
         private static string SafeString(object value)
         {
             return value == null ? "" : value.ToString().Trim();
+        }
+
+        private static bool SafeBool(object value)
+        {
+            if (value is bool) return (bool)value;
+            return false;
         }
     }
 }

@@ -116,6 +116,9 @@ namespace SpotHush
             Console.WriteLine("SmtcStatus: " + smtcInfo.PlaybackStatus);
             Console.WriteLine("SmtcTitle: " + smtcInfo.Title);
             Console.WriteLine("SmtcArtist: " + smtcInfo.Artist);
+            Console.WriteLine("SmtcAlbum: " + smtcInfo.Album);
+            Console.WriteLine(string.Format("SmtcControls: has={0}, next={1}, prev={2}, seek={3}, dur={4:0.0}s",
+                smtcInfo.HasControls, smtcInfo.IsNextEnabled, smtcInfo.IsPrevEnabled, smtcInfo.IsSeekEnabled, smtcInfo.DurationSeconds));
 
             try
             {

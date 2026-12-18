@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 
 namespace SpotHush
@@ -24,6 +25,7 @@ namespace SpotHush
         private volatile bool _disposed;
         private long _testMuteUntilTicksUtc;
         private bool _notifiedCurrentAd;
+        private string _lastLogSignature = "";
 
         public event EventHandler<GuardStatusEventArgs> StatusChanged;
         public event EventHandler<string> AdNotification;
@@ -255,7 +257,13 @@ namespace SpotHush
             snap.SmtcTitle = smtcInfo.Title;
             snap.SmtcArtist = smtcInfo.Artist;
             snap.SmtcAlbum = smtcInfo.Album;
+            snap.SmtcAlbumArtist = smtcInfo.AlbumArtist;
             snap.SmtcStatus = smtcInfo.PlaybackStatus;
+            snap.SmtcHasControls = smtcInfo.HasControls;
+            snap.SmtcIsNextEnabled = smtcInfo.IsNextEnabled;
+            snap.SmtcIsPrevEnabled = smtcInfo.IsPrevEnabled;
+            snap.SmtcIsSeekEnabled = smtcInfo.IsSeekEnabled;
+            snap.SmtcDurationSeconds = smtcInfo.DurationSeconds;
             snap.AudioSessionCount = audioSummary.SessionCount;
             snap.AudioSessionActive = audioSummary.AnyActive;
             snap.AudioPeak = audioSummary.MaxPeak;
@@ -264,6 +272,7 @@ namespace SpotHush
 
             DetectionDecision decision = _detector.Evaluate(snap, cfg, nowUtc);
             RecordCompletedBreakIfAny(decision);
+            LogTransitionIfChanged(snap, decision);
 
             if (decision.ShouldSilence)
             {
@@ -342,6 +351,69 @@ namespace SpotHush
             if (handler != null)
             {
                 handler(this, status);
+            }
+        }
+
+        private void LogTransitionIfChanged(MediaSnapshot snap, DetectionDecision decision)
+        {
+            try
+            {
+                string sig = string.Format(
+                    "{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
+                    decision.State,
+                    decision.ShouldSilence,
+                    decision.Reason,
+                    snap.WindowTitle,
+                    snap.SmtcStatus,
+                    snap.SmtcTitle,
+                    snap.SmtcArtist,
+                    snap.SmtcAlbum,
+                    snap.SmtcIsNextEnabled,
+                    snap.SmtcIsPrevEnabled,
+                    snap.SmtcIsSeekEnabled);
+
+                if (string.Equals(sig, _lastLogSignature, StringComparison.Ordinal))
+                {
+                    return;
+                }
+                _lastLogSignature = sig;
+
+                string dir = Storage.DataDirectory;
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                string logPath = Path.Combine(dir, "events.log");
+
+                if (File.Exists(logPath))
+                {
+                    FileInfo fi = new FileInfo(logPath);
+                    if (fi.Length > 200 * 1024)
+                    {
+                        File.WriteAllText(logPath, "");
+                    }
+                }
+
+                string line = string.Format(
+                    "{0:yyyy-MM-dd HH:mm:ss.fff} state={1} silence={2} reason={3} win='{4}' smtcStatus='{5}' title='{6}' artist='{7}' album='{8}' next={9} prev={10} seek={11} dur={12:0.0}s sessions={13} muted={14}{15}",
+                    DateTime.Now,
+                    decision.State,
+                    decision.ShouldSilence,
+                    decision.Reason,
+                    snap.WindowTitle,
+                    snap.SmtcStatus,
+                    snap.SmtcTitle,
+                    snap.SmtcArtist,
+                    snap.SmtcAlbum,
+                    snap.SmtcIsNextEnabled,
+                    snap.SmtcIsPrevEnabled,
+                    snap.SmtcIsSeekEnabled,
+                    snap.SmtcDurationSeconds,
+                    snap.AudioSessionCount,
+                    snap.AnySessionMuted,
+                    Environment.NewLine);
+
+                File.AppendAllText(logPath, line);
+            }
+            catch
+            {
             }
         }
     }

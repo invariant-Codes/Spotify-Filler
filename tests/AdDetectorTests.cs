@@ -23,6 +23,10 @@ internal static class AdDetectorTests
         Test("Podcast without dash in window title protected by SMTC", PodcastNotFalselyMuted);
         Test("Paused Spotify Free does NOT mute", PausedSpotifyFreeNotMuted);
         Test("Generic Spotify title while playing waits debounce then mutes", GenericSpotifyTitleDebounce);
+        Test("Sponsor-named unskippable unseekable ad mutes after debounce", ControlsLockedSponsorAdMutes);
+        Test("Short empty-album unskippable ad mutes even if seek stays enabled", ShortEmptyAlbumLockedAdMutes);
+        Test("Real song with 0 skips left (seekable + album) is NOT muted", SkipLimitExhaustedSongNotMuted);
+        Test("Learn more ad label mutes immediately", LearnMoreAdMutes);
         Test("Brief track transition flicker does NOT mute", BriefTransitionFlickerIgnored);
         Test("Back-to-back ads stay muted seamlessly across unmute delay", BackToBackAdsStayMuted);
         Test("Unmute delay restores after music resumes and records stats", UnmuteDelayAndCompletionStats);
@@ -257,6 +261,103 @@ internal static class AdDetectorTests
         DetectionDecision r3 = d.Evaluate(s, cfg, t0.AddMilliseconds(700));
         AssertTrue(r3.ShouldSilence, "Should mute after debounce confirmation");
         AssertEqual(DetectionReason.SpotifyTitleWhilePlaying, r3.Reason, "Reason");
+    }
+
+    private static void ControlsLockedSponsorAdMutes()
+    {
+        AdDetector d = new AdDetector();
+        AppConfig cfg = new AppConfig();
+        DateTime t0 = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+        MediaSnapshot ad = new MediaSnapshot
+        {
+            SpotifyRunning = true,
+            WindowTitle = "Acme Brand - Special Offer",
+            SmtcAvailable = true,
+            SmtcHasSession = true,
+            SmtcTitle = "Special Offer",
+            SmtcArtist = "Acme Brand",
+            SmtcAlbum = "",
+            SmtcStatus = "Playing",
+            SmtcHasControls = true,
+            SmtcIsNextEnabled = false,
+            SmtcIsPrevEnabled = false,
+            SmtcIsSeekEnabled = false,
+            SmtcDurationSeconds = 30.0
+        };
+        AssertTrue(!d.Evaluate(ad, cfg, t0).ShouldSilence, "Debounce first tick");
+        DetectionDecision muted = d.Evaluate(ad, cfg, t0.AddMilliseconds(500));
+        AssertTrue(muted.ShouldSilence, "Should mute sponsor-named locked ad");
+        AssertEqual(DetectionReason.ControlsLockedAd, muted.Reason, "Reason");
+    }
+
+    private static void ShortEmptyAlbumLockedAdMutes()
+    {
+        AdDetector d = new AdDetector();
+        AppConfig cfg = new AppConfig();
+        DateTime t0 = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+        MediaSnapshot ad = new MediaSnapshot
+        {
+            SpotifyRunning = true,
+            WindowTitle = "Promo Deal",
+            SmtcAvailable = true,
+            SmtcHasSession = true,
+            SmtcTitle = "Promo Deal",
+            SmtcArtist = "BigBrand",
+            SmtcAlbum = "",
+            SmtcStatus = "Playing",
+            SmtcHasControls = true,
+            SmtcIsNextEnabled = false,
+            SmtcIsPrevEnabled = false,
+            SmtcIsSeekEnabled = true,
+            SmtcDurationSeconds = 29.0
+        };
+        AssertTrue(!d.Evaluate(ad, cfg, t0).ShouldSilence, "Debounce first tick");
+        DetectionDecision muted = d.Evaluate(ad, cfg, t0.AddMilliseconds(500));
+        AssertTrue(muted.ShouldSilence, "Should mute short empty-album unskippable ad");
+        AssertEqual(DetectionReason.ShortEmptyAlbumLockedAd, muted.Reason, "Reason");
+    }
+
+    private static void SkipLimitExhaustedSongNotMuted()
+    {
+        AdDetector d = new AdDetector();
+        AppConfig cfg = new AppConfig();
+        DateTime t0 = new DateTime(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+        MediaSnapshot song = new MediaSnapshot
+        {
+            SpotifyRunning = true,
+            WindowTitle = "Agaahi - Zamaana",
+            SmtcAvailable = true,
+            SmtcHasSession = true,
+            SmtcTitle = "Zamaana",
+            SmtcArtist = "Agaahi",
+            SmtcAlbum = "Zamaana",
+            SmtcStatus = "Playing",
+            SmtcHasControls = true,
+            SmtcIsNextEnabled = false,
+            SmtcIsPrevEnabled = false,
+            SmtcIsSeekEnabled = true,
+            SmtcDurationSeconds = 137.0
+        };
+        AssertTrue(!d.Evaluate(song, cfg, t0).ShouldSilence, "t0 must not mute");
+        DetectionDecision later = d.Evaluate(song, cfg, t0.AddSeconds(2));
+        AssertTrue(!later.ShouldSilence, "Real song with 0 skips left must NOT be muted");
+    }
+
+    private static void LearnMoreAdMutes()
+    {
+        AdDetector d = new AdDetector();
+        MediaSnapshot ad = new MediaSnapshot
+        {
+            SpotifyRunning = true,
+            WindowTitle = "Learn more",
+            SmtcAvailable = true,
+            SmtcHasSession = true,
+            SmtcTitle = "Learn more",
+            SmtcArtist = "Spotify",
+            SmtcStatus = "Playing"
+        };
+        DetectionDecision res = d.Evaluate(ad, new AppConfig(), DateTime.UtcNow);
+        AssertTrue(res.ShouldSilence, "Learn more ad should mute immediately");
     }
 
     private static void BriefTransitionFlickerIgnored()
