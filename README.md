@@ -1,4 +1,4 @@
-# SpotHush
+# SpotHush V1.0.0
 
 **Automatic, zero-dependency Spotify ad muter for Windows.**
 
